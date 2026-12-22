@@ -97,7 +97,7 @@ ADGUARD_PASS="geheim"
 AdGuard Shield ruft intern diesen Endpunkt ab:
 
 ```text
-/control/querylog?limit=<API_QUERY_LIMIT>&response_status=all
+/control/querylog?limit=<API_QUERY_LIMIT>
 ```
 
 **Hinweis:** Standardmäßig (`ADGUARD_TLS_INSECURE=false`) prüft AdGuard Shield das TLS-Zertifikat der AdGuard-Home-API. Nutzt AdGuard Home ein selbstsigniertes Zertifikat, schlägt die Verbindung fehl. Abhilfe: gültiges Zertifikat, die API lokal per `http://127.0.0.1:<port>` ansprechen oder `ADGUARD_TLS_INSECURE=true` setzen. Letzteres erlaubt Man-in-the-Middle-Angriffe auf die API-Verbindung (Zugangsdaten und Querylog) und sollte nur in vertrauenswürdigen Netzen genutzt werden. Benachrichtigungen prüfen Zertifikate standardmäßig; nur mit `NOTIFY_TLS_INSECURE=true` werden für das Benachrichtigungsziel auch selbstsignierte Zertifikate akzeptiert. AbuseIPDB, externe Listen und der MaxMind-Download prüfen Zertifikate immer. Externe Listen werden außerdem nur per `https://` geladen (siehe [Externe Listen: Transport und Größe](#externe-listen-transport-und-größe)).
@@ -209,7 +209,16 @@ Wenn ein Client `login.microsoft.com` über das Rate-Limit bringt, wird sofort p
 | `BLOCKED_PORTS` | `53 443 853` | Ports oder Portbereiche (`a:b`), die für gesperrte Clients blockiert werden (Leerzeichen- oder Komma-getrennt) |
 | `FIREWALL_BACKEND` | `ipset` | Firewall-Backend (ipset + iptables) |
 | `FIREWALL_MODE` | `host` | Verkehrsweg der AdGuard-Home-Installation |
+| `IPSET_MAXELEM` | `262144` | Maximale Anzahl Einträge je ipset (IPv4 und IPv6 getrennt), `65536` bis `4194304` |
 | `DRY_RUN` | `false` | Konfigurationsweiter Testmodus ohne echte Sperren |
+
+### Größe der ipsets
+
+Ist ein ipset voll, lehnt der Kernel neue Einträge ab: Neue Sperren stehen dann nur in der Datenbank und greifen nicht. Ab 80 % Füllstand schreibt der Daemon deshalb beim Start und danach stündlich eine Warnung ins Log.
+
+- `IPSET_MAXELEM` erhöhen und den Dienst neu starten. Vorhandene kleinere Sets werden dabei vergrößert, alle Einträge und Restlaufzeiten bleiben erhalten.
+- Speicher wird nur für vorhandene Einträge belegt: 262.144 einzelne IPv4-Adressen brauchen rund 10 MB.
+- Ein kleinerer Wert verkleinert ein bestehendes Set nicht. Er gilt erst, wenn das Set neu angelegt wird, z.B. nach einem Neustart des Servers.
 
 ### Blockierte Ports
 

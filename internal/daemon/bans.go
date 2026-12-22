@@ -88,7 +88,7 @@ func (d *Daemon) banLocked(ctx context.Context, r BanRequest) (db.Ban, bool, err
 		return db.Ban{}, false, err
 	}
 	if err := d.FW.Add(ctx, r.IP, duration); err != nil {
-		d.warn("Firewall Add Warnung: %v", err)
+		d.warn("Sperre für %s ist gespeichert, aber nicht in der Firewall aktiv: %v", r.IP, err)
 	}
 	_ = d.Store.History("BAN", r.IP, r.Domain, strconv.Itoa(r.Count), formatDuration(duration, permanent), r.Protocol, r.Reason)
 	d.warn("BAN %s (%s, %s)", r.IP, r.Reason, r.Domain)

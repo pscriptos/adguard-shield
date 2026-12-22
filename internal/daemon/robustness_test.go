@@ -31,12 +31,18 @@ type fakeExec struct {
 	mu     sync.Mutex
 	runs   [][]string
 	inputs []string
+	// outputs liefert Antworten für Output, Schlüssel ist die Kommandozeile.
+	outputs map[string]string
+	addErr  error
 }
 
 func (f *fakeExec) Run(_ context.Context, name string, args ...string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, append([]string{name}, args...))
+	if name == "ipset" && len(args) > 0 && args[0] == "add" {
+		return f.addErr
+	}
 	return nil
 }
 
@@ -47,7 +53,9 @@ func (f *fakeExec) RunInput(_ context.Context, input string, name string, args .
 	return nil
 }
 
-func (f *fakeExec) Output(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+func (f *fakeExec) Output(_ context.Context, name string, args ...string) ([]byte, error) {
+	return []byte(f.outputs[strings.Join(append([]string{name}, args...), " ")]), nil
+}
 
 func (f *fakeExec) ipsetAdds() [][]string {
 	f.mu.Lock()

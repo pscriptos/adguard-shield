@@ -26,6 +26,26 @@ sudo journalctl -u adguard-shield --no-pager -n 50
 
 ---
 
+## Update von v1.2.1 auf v1.2.2
+
+Das Update läuft wie gewohnt über `sudo ./adguard-shield update`, Anpassungen sind nicht nötig.
+
+| Bereich | Änderung |
+|---|---|
+| ipset-Größe | Neuer Parameter `IPSET_MAXELEM=262144` (bisher fest 65.536). Vorhandene Sets werden beim Neustart des Dienstes vergrößert, alle Sperren bleiben dabei aktiv (siehe [Größe der ipsets](konfiguration.md#größe-der-ipsets)). |
+| Logmeldungen | Scheitert ein Firewall-Befehl, steht jetzt die Fehlermeldung von `ipset` bzw. `iptables` im Log. Ab 80 % Füllstand eines ipsets erscheint eine Warnung. |
+| AdGuard-API | Der mit AdGuard Home 1.0.0 gestrichene Parameter `response_status` wird nicht mehr gesendet. |
+
+Prüfen nach dem Neustart:
+
+```bash
+sudo ipset list -t adguard_shield_v4 | grep -E "maxelem|entries"
+```
+
+Rollback: Das alte Binary arbeitet mit den vergrößerten Sets weiter und meldet `IPSET_MAXELEM` nur als unbekannten Schlüssel.
+
+---
+
 ## Update von v1.2.0 auf v1.2.1
 
 Die Web-Statusseite wird einfacher konfiguriert: Sie spricht nur noch HTTP auf allen Schnittstellen, HTTPS übernimmt ein Reverse-Proxy.
@@ -91,7 +111,7 @@ Du brauchst ein fertiges Linux-Binary. Das kann aus einem Release, aus CI oder a
 
 ```bash
 curl -fL -o adguard-shield-linux-amd64.tar.gz \
-  https://git.techniverse.net/scriptos/adguard-shield/releases/download/v1.2.1/adguard-shield-linux-amd64.tar.gz
+  https://git.techniverse.net/scriptos/adguard-shield/releases/download/v1.2.2/adguard-shield-linux-amd64.tar.gz
 tar -xzf adguard-shield-linux-amd64.tar.gz
 chmod +x ./adguard-shield
 ```
