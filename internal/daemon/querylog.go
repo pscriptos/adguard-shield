@@ -44,7 +44,6 @@ func (d *Daemon) FetchQueryLog(ctx context.Context) ([]queryItem, error) {
 func (d *Daemon) fetchQueryLogPage(ctx context.Context, olderThan string) (queryLogResponse, error) {
 	q := url.Values{}
 	q.Set("limit", strconv.Itoa(d.Config.APIQueryLimit))
-	q.Set("response_status", "all")
 	if olderThan != "" {
 		q.Set("older_than", olderThan)
 	}

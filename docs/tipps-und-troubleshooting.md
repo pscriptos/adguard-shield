@@ -117,7 +117,7 @@ ADGUARD_PASS="..."
 ### Direkt testen (unabhängig von AdGuard Shield)
 
 ```bash
-curl -k -u "admin:passwort" "http://127.0.0.1:3000/control/querylog?limit=1&response_status=all"
+curl -k -u "admin:passwort" "http://127.0.0.1:3000/control/querylog?limit=1"
 ```
 
 Passe URL und Zugangsdaten entsprechend an.
@@ -240,6 +240,16 @@ sudo systemctl restart adguard-shield
 ```
 
 Nach dem Neustart werden aktive Sperren aus SQLite wieder in die ipsets geschrieben.
+
+### Neue Sperren greifen nicht (ipset voll)
+
+Im Log steht `Sperre für <IP> ist gespeichert, aber nicht in der Firewall aktiv` mit `Hash is full`. Füllstand prüfen:
+
+```bash
+sudo ipset list -t adguard_shield_v4 | grep -E "maxelem|entries"
+```
+
+`IPSET_MAXELEM` erhöhen und den Dienst neu starten. Bisher fehlende Sperren werden dabei nachgetragen (siehe [Größe der ipsets](konfiguration.md#größe-der-ipsets)).
 
 ---
 

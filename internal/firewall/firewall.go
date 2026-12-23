@@ -12,6 +12,13 @@ import (
 
 const defaultBatchSize = 5000
 
+// Grenzen fuer die Groesse der ipsets (maxelem). 65536 ist der ipset-Standard.
+const (
+	DefaultMaxElem = 262144
+	MinMaxElem     = 65536
+	MaxMaxElem     = 4194304
+)
+
 var hookParents = []string{"INPUT", "DOCKER-USER"}
 
 type Executor interface {
@@ -23,20 +30,25 @@ type Executor interface {
 type OSExecutor struct{}
 
 func (OSExecutor) Run(ctx context.Context, name string, args ...string) error {
-	return exec.CommandContext(ctx, name, args...).Run()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	return commandError(name, out, err)
 }
 
 func (OSExecutor) RunInput(ctx context.Context, input string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return fmt.Errorf("%s: %w: %s", name, err, msg)
-		}
-		return fmt.Errorf("%s: %w", name, err)
+	return commandError(name, out, err)
+}
+
+func commandError(name string, out []byte, err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	if msg := strings.TrimSpace(string(out)); msg != "" {
+		return fmt.Errorf("%s: %w: %s", name, err, msg)
+	}
+	return fmt.Errorf("%s: %w", name, err)
 }
 
 func (OSExecutor) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -51,6 +63,8 @@ type Firewall struct {
 	DryRun bool
 	Set4   string
 	Set6   string
+	// MaxElem ist die gewuenschte Groesse der ipsets (maxelem).
+	MaxElem int
 
 	batchSize int
 }
@@ -61,9 +75,12 @@ type Entry struct {
 }
 
 func New(exec Executor, chain string, ports []string, mode string, dry bool) *Firewall {
-	return &Firewall{Exec: exec, Chain: chain, Ports: ports, Mode: normalizeMode(mode), DryRun: dry, Set4: "adguard_shield_v4", Set6: "adguard_shield_v6"}
+	return &Firewall{Exec: exec, Chain: chain, Ports: ports, Mode: normalizeMode(mode), DryRun: dry, Set4: "adguard_shield_v4", Set6: "adguard_shield_v6", MaxElem: DefaultMaxElem}
 }
 
+// Setup legt ipsets, Chain und Sprungregeln an. Probleme mit den ipsets (z.B.
+// ein fehlgeschlagenes Vergroessern) brechen den Aufbau nicht ab, sondern werden
+// am Ende gemeldet.
 func (f *Firewall) Setup(ctx context.Context) error {
 	if f.DryRun {
 		return nil
@@ -71,8 +88,14 @@ func (f *Firewall) Setup(ctx context.Context) error {
 	if len(f.hooks("iptables")) == 0 {
 		return fmt.Errorf("unsupported firewall mode %q", f.Mode)
 	}
-	_ = f.Exec.Run(ctx, "ipset", "create", f.Set4, "hash:net", "family", "inet", "timeout", "0", "-exist")
-	_ = f.Exec.Run(ctx, "ipset", "create", f.Set6, "hash:net", "family", "inet6", "timeout", "0", "-exist")
+	return errors.Join(
+		f.ensureSet(ctx, f.Set4, "inet"),
+		f.ensureSet(ctx, f.Set6, "inet6"),
+		f.setupRules(ctx),
+	)
+}
+
+func (f *Firewall) setupRules(ctx context.Context) error {
 	_ = f.Exec.Run(ctx, "iptables", "-N", f.Chain)
 	_ = f.Exec.Run(ctx, "ip6tables", "-N", f.Chain)
 	if err := ensureSetDrop(ctx, f.Exec, "iptables", f.Chain, f.Set4); err != nil {
@@ -90,6 +113,125 @@ func (f *Firewall) Setup(ctx context.Context) error {
 	f.cleanupHooks(ctx, "iptables", f.keepHook)
 	f.cleanupHooks(ctx, "ip6tables", f.keepHook)
 	return nil
+}
+
+func (f *Firewall) createSet(ctx context.Context, set, family string) error {
+	return f.Exec.Run(ctx, "ipset", "create", set, "hash:net", "family", family, "timeout", "0", "maxelem", strconv.Itoa(f.MaxElem), "-exist")
+}
+
+// ensureSet legt ein Set an oder vergroessert ein vorhandenes, kleineres Set.
+// "create -exist" scheitert, wenn das Set mit anderem maxelem existiert, und
+// maxelem laesst sich nicht nachtraeglich aendern. Groessere Sets bleiben.
+func (f *Firewall) ensureSet(ctx context.Context, set, family string) error {
+	createErr := f.createSet(ctx, set, family)
+	if createErr == nil {
+		return nil
+	}
+	u, err := f.setUsage(ctx, set)
+	if err != nil {
+		return fmt.Errorf("create ipset %s: %w", set, createErr)
+	}
+	if u.MaxElem >= f.MaxElem {
+		return nil
+	}
+	if err := f.growSet(ctx, set, family); err != nil {
+		return fmt.Errorf("resize ipset %s from %d to %d (old set stays active): %w", set, u.MaxElem, f.MaxElem, err)
+	}
+	return nil
+}
+
+// growSet kopiert alle Eintraege samt Restlaufzeit in ein groesseres Set und
+// tauscht es per "ipset swap" ein. Das alte Set filtert bis zum Tausch weiter,
+// die iptables-Regel bleibt unveraendert. Eintraege, die ein anderer Prozess
+// zwischen save und swap setzt, fehlen bis zum naechsten Abgleich beim
+// Dienststart; der Daemon ruft Setup deshalb vor dem Abgleich auf.
+func (f *Firewall) growSet(ctx context.Context, set, family string) error {
+	tmp := set + "_tmp"
+	_ = f.Exec.Run(ctx, "ipset", "destroy", tmp) // Rest eines abgebrochenen Laufs
+	if err := f.createSet(ctx, tmp, family); err != nil {
+		return err
+	}
+	defer func() {
+		_ = f.Exec.Run(context.WithoutCancel(ctx), "ipset", "destroy", tmp)
+	}()
+	out, err := f.Exec.Output(ctx, "ipset", "save", set)
+	if err != nil {
+		return fmt.Errorf("ipset save: %w", err)
+	}
+	var b strings.Builder
+	prefix := "add " + set + " "
+	for _, line := range strings.Split(string(out), "\n") {
+		if entry, ok := strings.CutPrefix(line, prefix); ok {
+			b.WriteString("add " + tmp + " " + entry + "\n")
+		}
+	}
+	if b.Len() > 0 {
+		if err := f.Exec.RunInput(ctx, b.String(), "ipset", "restore", "-exist"); err != nil {
+			return err
+		}
+	}
+	return f.Exec.Run(ctx, "ipset", "swap", tmp, set)
+}
+
+// SetUsage beschreibt den Fuellstand eines ipsets.
+type SetUsage struct {
+	Name    string
+	Entries int
+	MaxElem int
+}
+
+// Percent liefert den Fuellstand in Prozent (abgerundet).
+func (u SetUsage) Percent() int {
+	if u.MaxElem <= 0 {
+		return 0
+	}
+	return int(int64(u.Entries) * 100 / int64(u.MaxElem))
+}
+
+// Usage liefert den Fuellstand beider Sets.
+func (f *Firewall) Usage(ctx context.Context) ([]SetUsage, error) {
+	if f.DryRun {
+		return nil, nil
+	}
+	var out []SetUsage
+	var errs []error
+	for _, set := range []string{f.Set4, f.Set6} {
+		u, err := f.setUsage(ctx, set)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, u)
+	}
+	return out, errors.Join(errs...)
+}
+
+func (f *Firewall) setUsage(ctx context.Context, set string) (SetUsage, error) {
+	u := SetUsage{Name: set, Entries: -1}
+	out, err := f.Exec.Output(ctx, "ipset", "list", "-t", set)
+	if err != nil {
+		return u, fmt.Errorf("ipset list %s: %w", set, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		key, val, _ := strings.Cut(line, ":")
+		switch key {
+		case "Header":
+			fields := strings.Fields(val)
+			for i := 0; i+1 < len(fields); i++ {
+				if fields[i] == "maxelem" {
+					u.MaxElem, _ = strconv.Atoi(fields[i+1])
+				}
+			}
+		case "Number of entries":
+			if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
+				u.Entries = n
+			}
+		}
+	}
+	if u.MaxElem <= 0 || u.Entries < 0 {
+		return u, fmt.Errorf("ipset list %s: unexpected output", set)
+	}
+	return u, nil
 }
 
 func ensureRule(ctx context.Context, ex Executor, bin string, args ...string) bool {

@@ -62,7 +62,7 @@ func TestFirewallSetupCreatesSetsAndRules(t *testing.T) {
 	}
 	joined := strings.Join(ex.calls, "\n")
 	for _, want := range []string{
-		"ipset create adguard_shield_v4 hash:net family inet timeout 0 -exist",
+		"ipset create adguard_shield_v4 hash:net family inet timeout 0 maxelem 262144 -exist",
 		"iptables -I INPUT -p tcp --dport 53 -j ADGUARD_SHIELD",
 		"iptables -I ADGUARD_SHIELD -m set --match-set adguard_shield_v4 src -j DROP",
 		"ip6tables -I ADGUARD_SHIELD -m set --match-set adguard_shield_v6 src -j DROP",

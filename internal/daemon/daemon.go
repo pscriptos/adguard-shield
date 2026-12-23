@@ -105,6 +105,7 @@ func New(c *config.Config) (*Daemon, error) {
 	}
 	logger := syslog.New(io.MultiWriter(os.Stderr, logFile), c.LogLevel)
 	fw := firewall.New(firewall.OSExecutor{}, c.Chain, c.BlockedPorts, c.FirewallMode, c.DryRun)
+	fw.MaxElem = c.IPSetMaxElem
 	d := &Daemon{
 		Config: c, Store: st, FW: fw, Logger: logger, LogFile: logFile,
 		Client:        &http.Client{Timeout: httpClientTimeout, Transport: newTransport(false)},
@@ -196,6 +197,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 		return nil
 	})
+	d.runJob(ctx, "ipset-usage", !d.Config.DryRun, time.Hour, true, d.checkSetUsage)
 	d.runJob(ctx, "offense-cleanup", d.Config.ProgressiveBanEnabled, time.Hour, true, func(ctx context.Context) error {
 		n, err := d.Store.CleanupOffenses(d.Config.ProgressiveBanResetAfter)
 		if n > 0 {
@@ -328,6 +330,21 @@ func (d *Daemon) reconcileFirewall(ctx context.Context) error {
 	}
 	err = d.FW.AddBatch(ctx, entries)
 	d.info("Firewall abgeglichen: %d aktive Sperren", len(entries))
+	return err
+}
+
+// setUsageWarnPercent ist der Füllstand, ab dem vor einem vollen ipset gewarnt wird.
+const setUsageWarnPercent = 80
+
+// checkSetUsage warnt, bevor ein ipset voll ist: Der Kernel lehnt dann neue
+// Einträge ab, neue Sperren stehen nur noch in der Datenbank.
+func (d *Daemon) checkSetUsage(ctx context.Context) error {
+	sets, err := d.FW.Usage(ctx)
+	for _, u := range sets {
+		if u.Percent() >= setUsageWarnPercent {
+			d.warn("ipset %s ist zu %d%% belegt (%d von %d Einträgen); ist es voll, greifen neue Sperren nicht mehr. IPSET_MAXELEM erhöhen und den Dienst neu starten", u.Name, u.Percent(), u.Entries, u.MaxElem)
+		}
+	}
 	return err
 }
 

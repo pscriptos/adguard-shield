@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"adguard-shield/internal/firewall"
 )
 
 type Config struct {
@@ -41,6 +43,7 @@ type Config struct {
 	BlockedPorts    []string
 	FirewallBackend string
 	FirewallMode    string
+	IPSetMaxElem    int
 	DryRun          bool
 
 	Whitelist []string
@@ -156,6 +159,7 @@ func load(values map[string]string) (*Config, *reader) {
 	c.BlockedPorts = r.ports("BLOCKED_PORTS", "53 443 853")
 	c.FirewallBackend = r.str("FIREWALL_BACKEND", "ipset")
 	c.FirewallMode = r.enum("FIREWALL_MODE", "host", strings.ToLower, firewallModes...)
+	c.IPSetMaxElem = r.intRange("IPSET_MAXELEM", firewall.DefaultMaxElem, firewall.MinMaxElem, firewall.MaxMaxElem)
 	c.DryRun = r.bool("DRY_RUN", false)
 	if strings.EqualFold(os.Getenv("DRY_RUN"), "true") || os.Getenv("DRY_RUN") == "1" {
 		c.DryRun = true
@@ -340,6 +344,15 @@ func (r *reader) intMin(k string, def, min int) int {
 	}
 	if n < min {
 		r.warnf("%s=%d ist ungültig (Minimum %d), verwende Standardwert %d", k, n, min, def)
+		return def
+	}
+	return n
+}
+
+func (r *reader) intRange(k string, def, min, max int) int {
+	n := r.intMin(k, def, min)
+	if n > max {
+		r.warnf("%s=%d ist ungültig (Maximum %d), verwende Standardwert %d", k, n, max, def)
 		return def
 	}
 	return n

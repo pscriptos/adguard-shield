@@ -648,6 +648,8 @@ sudo systemctl restart adguard-shield
 sudo adguard-shield firewall-create
 ```
 
+Vergrößert auch vorhandene ipsets, die kleiner als `IPSET_MAXELEM` sind. Bei laufendem Dienst dafür besser `systemctl restart adguard-shield` nutzen: Eine Sperre oder Freigabe genau während der Vergrößerung könnte sonst im ipset verloren gehen.
+
 ### Status anzeigen
 
 ```bash

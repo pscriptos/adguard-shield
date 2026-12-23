@@ -179,6 +179,19 @@ REPORT_INTERVAL="Monthly"
 	}
 }
 
+func TestIPSetMaxElemRange(t *testing.T) {
+	for in, want := range map[string]int{"": 262144, "65536": 65536, "4194304": 4194304, "1000": 262144, "4294967296": 262144, "viel": 262144} {
+		c := loadString(t, "IPSET_MAXELEM="+in+"\n")
+		if c.IPSetMaxElem != want {
+			t.Errorf("IPSET_MAXELEM=%q: got %d, want %d", in, c.IPSetMaxElem, want)
+		}
+		invalid := in != "" && in != "65536" && in != "4194304"
+		if (len(c.Warnings) > 0) != invalid {
+			t.Errorf("IPSET_MAXELEM=%q: warnings %v", in, c.Warnings)
+		}
+	}
+}
+
 func TestKnownKeysContainsNewKeys(t *testing.T) {
 	keys := map[string]bool{}
 	for _, k := range KnownKeys() {

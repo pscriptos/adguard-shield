@@ -72,7 +72,7 @@ Beim Start passiert in dieser Reihenfolge:
 | 1 | Konfiguration laden | Liest `adguard-shield.conf` und validiert alle Parameter |
 | 2 | SQLite-Datenbank öffnen | Öffnet oder erstellt die Datenbank unter `STATE_DIR` im WAL-Modus |
 | 3 | Logdatei öffnen | Initialisiert die Datei unter `LOG_FILE` |
-| 4 | Firewall vorbereiten | Erstellt Chain und ipsets, falls nicht vorhanden |
+| 4 | Firewall vorbereiten | Erstellt Chain und ipsets, falls nicht vorhanden, und vergrößert zu kleine ipsets |
 | 5 | GeoIP öffnen | Lädt die MaxMind-Datenbank, falls GeoIP aktiviert ist |
 | 6 | Whitelist-Cache laden | Liest aufgelöste externe Whitelist-IPs aus SQLite |
 | 7 | GeoIP-Reconcile | Prüft bestehende GeoIP-Sperren gegen aktuelle Konfiguration |
@@ -89,7 +89,7 @@ Ist `NOTIFY_ENABLED=true`, sendet der Daemon noch vor dem Firewall-Setup die Ben
 Der Daemon ruft regelmäßig den AdGuard-Home-Endpunkt ab:
 
 ```text
-/control/querylog?limit=<API_QUERY_LIMIT>&response_status=all
+/control/querylog?limit=<API_QUERY_LIMIT>
 ```
 
 Gesteuert wird das über:
@@ -267,6 +267,10 @@ Bei Docker Bridge mit veröffentlichten Ports ersetzt `DOCKER-USER` die `INPUT`-
 
 Beim Firewall-Setup entfernt AdGuard Shield eigene Sprungregeln, die nicht mehr zu `FIREWALL_MODE` oder `BLOCKED_PORTS` passen (z.B. nach einem Moduswechsel oder entfernten Ports). Fremde Regeln bleiben unberührt.
 
+### Größe der ipsets
+
+Beide Sets werden mit `maxelem` aus `IPSET_MAXELEM` angelegt. Dieser Wert lässt sich bei einem vorhandenen Set nicht ändern. Ist ein Set kleiner als konfiguriert, legt das Firewall-Setup ein größeres an (`<set>_tmp`), kopiert alle Einträge samt Restlaufzeit hinein und tauscht beide per `ipset swap`. Die Sperren bleiben dabei durchgehend aktiv. Schlägt ein Schritt fehl, bleibt das alte Set in Betrieb und der Fehler steht im Log. Größere Sets werden nie verkleinert.
+
 ### Timeouts im ipset
 
 Die ipsets werden mit Timeout-Unterstützung angelegt. Wie ein Eintrag gesetzt wird, hängt von der Sperre ab:
@@ -413,6 +417,7 @@ Es gibt in der Go-Version keine separaten Worker-Skripte mehr. Diese Aufgaben la
 | GeoIP-Refresh (`geoip-refresh`) | `GEOIP_ENABLED=true` | Täglich | Lädt bei automatischem Download eine neue GeoLite2-Datenbank, sobald die lokale Datei älter als 24 Stunden ist, und tauscht eine geänderte Datenbankdatei ohne Neustart aus |
 | Offense-Cleanup (`offense-cleanup`) | `PROGRESSIVE_BAN_ENABLED=true` | Stündlich | Entfernt abgelaufene Offense-Zähler |
 | Sperren-Ablauf (`ban-expiry`) | Immer | Minütlich | Hebt abgelaufene temporäre Sperren auf |
+| ipset-Füllstand (`ipset-usage`) | Außer bei `DRY_RUN=true` | Stündlich | Warnt im Log, wenn ein ipset zu mindestens 80 % belegt ist |
 | DB-Bereinigung (`db-retention`) | `BAN_HISTORY_RETENTION_DAYS>0` oder `GEOIP_CACHE_TTL>0` | Täglich | Löscht alte History-/AbuseIPDB-Einträge und abgelaufene GeoIP-Cache-Einträge |
 | GeoIP-Lookups | `GEOIP_ENABLED=true` | Mit jedem Poll | Prüft neue öffentliche Client-IPs gegen Länderregeln (bis zu 4 parallel, je IP höchstens einmal pro `GEOIP_CHECK_INTERVAL`) |
 
