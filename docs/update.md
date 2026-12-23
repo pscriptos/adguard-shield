@@ -35,6 +35,7 @@ Das Update läuft wie gewohnt über `sudo ./adguard-shield update`, Anpassungen 
 | ipset-Größe | Neuer Parameter `IPSET_MAXELEM=262144` (bisher fest 65.536). Vorhandene Sets werden beim Neustart des Dienstes vergrößert, alle Sperren bleiben dabei aktiv (siehe [Größe der ipsets](konfiguration.md#größe-der-ipsets)). |
 | Logmeldungen | Scheitert ein Firewall-Befehl, steht jetzt die Fehlermeldung von `ipset` bzw. `iptables` im Log. Ab 80 % Füllstand eines ipsets erscheint eine Warnung. |
 | AdGuard-API | Der mit AdGuard Home 1.0.0 gestrichene Parameter `response_status` wird nicht mehr gesendet. |
+| Sicherheit | Gebaut mit Go 1.26.12, das fünf Sicherheitslücken in der Go-Standardbibliothek schließt; dazu `golang.org/x/net` v0.64.0. Wer selbst baut, braucht mindestens diese Version. |
 
 Prüfen nach dem Neustart:
 
@@ -127,7 +128,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o adguard-shield ./cmd/adguard-s
 ```bash
 docker run --rm -v "$PWD":/src -w /src \
   -e GOOS=linux -e GOARCH=amd64 -e CGO_ENABLED=0 \
-  golang:1.26.9 go build -o adguard-shield ./cmd/adguard-shieldd
+  golang:1.26.12 go build -o adguard-shield ./cmd/adguard-shieldd
 ```
 
 Auf dem Zielserver muss Go nicht installiert sein, wenn dort nur das fertige Binary ausgeführt wird.
